@@ -13,21 +13,23 @@
 parte = "tutto";            // "corpo" | "spot" | "tutto"
 
 /* [Fiche] */
+// Quote Z allineate agli strati Bambu X1C: primo layer 0,20 + layer 0,155
+// -> 0,20 / 0,355 / 0,51 / 0,665 / 0,82 ... 2,525 / 2,68 ... 3,145 / 3,30
 D            = 40.0;        // diametro
-H            = 3.30;        // spessore (= 22 layer da 0,15)
+H            = 3.30;        // spessore (= 1 + 20 layer)
 smusso       = 0.30;        // smusso dei bordi (sensazione al tatto)
 
 /* [Etichetta (adesivo stampato sopra e sotto)] */
 etich_d      = 32.4;        // incavo per adesivo da 32 mm
-etich_prof   = 0.30;        // profondita' incavo (2 layer)
+etich_prof   = 0.31;        // profondita' incavo (2 layer)
 
 /* [Peso: rondella in acciaio] */
 rond_d       = 30.0;        // diametro esterno rondella (MISURALA col calibro)
 rond_foro    = 8.4;         // foro rondella
 rond_sp      = 1.50;        // spessore rondella
 gioco_d      = 0.50;        // gioco sul diametro
-gioco_sp     = 0.15;        // gioco sullo spessore (1 layer)
-z_tasca      = 0.75;        // fondo tasca (5 layer da 0,15)
+gioco_sp     = 0.205;       // gioco sullo spessore (tasca 1,705 = 11 layer)
+z_tasca      = 0.82;        // fondo tasca (bordo layer 5)
 
 /* [Spot sul bordo] */
 n_spot       = 8;           // gruppi di strisce
@@ -44,8 +46,8 @@ tasca_h   = rond_sp + gioco_sp;
 z_pausa   = z_tasca + tasca_h;           // la tasca si chiude qui
 perno_d   = rond_foro - 0.4;             // centra la rondella
 
-echo(str(">>> PAUSA dopo il layer che finisce a Z = ", z_pausa,
-         " mm (inserisci la rondella, poi riprendi)"));
+echo(str(">>> La tasca si chiude a Z = ", z_pausa,
+         " mm: PAUSA prima del layer successivo (Z = ", z_pausa + 0.155, ")"));
 
 // ---------- geometria ----------
 module disco_smussato() {

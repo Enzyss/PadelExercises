@@ -14,6 +14,8 @@ Prima fiche del set: **10 €**, bordo rosso con spot bianchi.
 - `stl/fiche-10-corpo.stl` e `stl/fiche-10-spot.stl`: le due parti da caricare insieme come oggetto unico.
 - `etichette.py`: genera il foglio A4 di adesivi (40 etichette = 20 fiche).
 - `etichette/etichette-10.pdf`: il foglio pronto da stampare.
+- `3mf/fiche-10-X1C.3mf`: progetto Bambu Studio per X1 Carbon con AMS (colori, layer, pausa già impostati).
+- `make_3mf.py`: genera il progetto 3MF dagli STL.
 - `build.sh`: rigenera tutto, ad esempio `./build.sh 10`.
 
 ## Cosa comprare
@@ -30,15 +32,23 @@ Prima fiche del set: **10 €**, bordo rosso con spot bianchi.
 
 ## Come si stampa
 
-Impostazioni dello slicer:
-- Altezza layer **0,15 mm**, primo layer compreso, così la fiche è esattamente di 22 layer.
-- **Riempimento 100%**: serve per il peso e la rigidità.
-- Le due parti vanno caricate come oggetto unico: corpo in rosso, spot in bianco.
-- Con AMS/MMU riempi il piatto. I cambi colore sono pochi per layer, quindi più fiche stampi insieme, meno filamento sprechi.
+### Bambu Lab X1 Carbon + AMS (file pronto)
 
-**Pausa per la rondella:** la tasca si chiude a **Z = 2,40 mm**. La pausa va messa all'inizio del layer successivo (**Z = 2,55**, il layer 17).
-- Bambu/Orca: nell'anteprima porta lo slider al layer 17, tasto destro e "Aggiungi pausa".
-- PrusaSlicer: icona "+" sullo slider a 2,55 mm e "Aggiungi pausa".
+1. Apri `3mf/fiche-10-X1C.3mf` in Bambu Studio e scegli **"Apri come progetto"**.
+2. Stampante **X1 Carbon, ugello 0,4**. Processo **"0.20mm Standard @BBL X1C"**: il primo layer da 0,20 mm è indispensabile, perché la pausa è calcolata su quello.
+3. Filamenti: **1 = rosso** (corpo), **2 = bianco** (spot).
+4. Il progetto contiene già:
+   - layer da 0,155 mm sull'oggetto (1 + 20 layer = 3,30 mm esatti);
+   - riempimento 100%;
+   - **pausa** prima del layer a **Z = 2,68**.
+5. Premi "Sezionamento piatto" e controlla l'anteprima: al **layer 17** devi vedere il simbolo della pausa, con sotto la tasca ancora aperta.
+6. Per stampare più fiche, seleziona l'oggetto e premi **+**, poi **A** per disporle. La pausa vale per tutte.
+
+### Altre stampanti (STL)
+
+- Carica `stl/fiche-10-corpo.stl` e `stl/fiche-10-spot.stl` come oggetto unico.
+- Primo layer **0,20**, layer **0,155**, riempimento **100%**.
+- Pausa prima del layer a **Z = 2,68**: la tasca si chiude a 2,525.
 
 Quando la stampa si ferma:
 1. Infila la rondella sul perno centrale. Il perno la tiene centrata.
@@ -50,6 +60,6 @@ Quando la stampa si ferma:
 1. Stampa `etichette/etichette-10.pdf` al **100% (dimensioni effettive)**, non "adatta alla pagina". Controlla col righello che la riga in alto misuri 50 mm.
 2. Lamina il foglio, se hai il film trasparente.
 3. Ritaglia con la fustella da 32 mm, seguendo il cerchio grigio.
-4. Incolla un adesivo per faccia nell'incavo. L'incavo è largo 32,4 mm e profondo 0,3 mm.
+4. Incolla un adesivo per faccia nell'incavo. L'incavo è largo 32,4 mm e profondo circa 0,31 mm.
 
 Le grafiche sono originali: valore, colori, stelle e archi decorativi. Non riproducono banconote o monete reali.
