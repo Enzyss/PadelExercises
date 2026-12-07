@@ -5,9 +5,12 @@ Hyperliquid: endpoint pubblico /info, tipo candleSnapshot.
 Binance: endpoint pubblico data-api.binance.vision, storico lungo.
   Serve solo per il backtest di 6 mesi (BTCUSDT spot, prezzi quasi identici al perpetual).
 
+Hyperliquid tiene le ultime 5000 candele: ~17 giorni a 5m, ~208 giorni a 1h, ~2 anni e 3 mesi a 4h.
+
 Uso:
-  python -m fable.data                              # Hyperliquid, tutto lo storico disponibile
-  python -m fable.data --source binance --days 200  # storico lungo per il backtest
+  python -m fable.data                                          # Hyperliquid 5m
+  python -m fable.data --interval 4h                            # Hyperliquid 4h
+  python -m fable.data --source binance --interval 5m --days 260  # storico lungo per il backtest
 """
 import argparse
 import time
@@ -40,9 +43,15 @@ def _get_json(method: str, url: str, **kw):
             time.sleep(2 ** attempt)
 
 
-def fetch_hyperliquid(coin: str = config.COIN, interval: str = config.INTERVAL,
-                      days: float = 18) -> pd.DataFrame:
-    bar_ms = config.BAR_MINUTES * 60_000
+def _bar_ms(interval: str) -> int:
+    return config.PROFILES[interval]["bar_minutes"] * 60_000
+
+
+def fetch_hyperliquid(coin: str | None = None, interval: str | None = None,
+                      days: float | None = None) -> pd.DataFrame:
+    coin, interval = coin or config.COIN, interval or config.INTERVAL
+    bar_ms = _bar_ms(interval)
+    days = days or 5000 * bar_ms / 86_400_000 + 1   # tutto quello che Hyperliquid tiene
     end = _now_ms()
     start = end - int(days * 86_400_000)
     rows = {}
@@ -66,8 +75,9 @@ def fetch_hyperliquid(coin: str = config.COIN, interval: str = config.INTERVAL,
     return _finish(rows)
 
 
-def fetch_binance(symbol: str = config.BINANCE_SYMBOL, interval: str = config.INTERVAL,
-                  days: float = 200) -> pd.DataFrame:
+def fetch_binance(symbol: str | None = None, interval: str | None = None,
+                  days: float = 260) -> pd.DataFrame:
+    symbol, interval = symbol or config.BINANCE_SYMBOL, interval or config.INTERVAL
     end = _now_ms()
     cursor = end - int(days * 86_400_000)
     rows = {}
@@ -80,7 +90,7 @@ def fetch_binance(symbol: str = config.BINANCE_SYMBOL, interval: str = config.IN
         for k in batch:
             rows[k[0]] = (k[0], float(k[1]), float(k[2]), float(k[3]),
                           float(k[4]), float(k[5]), k[6])
-        cursor = batch[-1][0] + config.BAR_MINUTES * 60_000
+        cursor = batch[-1][0] + _bar_ms(interval)
         if len(batch) < 1000:
             break
         time.sleep(0.1)
@@ -110,18 +120,27 @@ def load_csv(path) -> pd.DataFrame:
     return df
 
 
+def infer_interval(df: pd.DataFrame) -> str:
+    """Riconosce il timeframe dal passo piu' frequente tra le candele."""
+    minutes = df["time"].diff().dropna().dt.total_seconds().div(60).mode().iloc[0]
+    for name, p in config.PROFILES.items():
+        if p["bar_minutes"] == minutes:
+            return name
+    raise ValueError(f"Timeframe di {minutes} minuti non supportato")
+
+
 def main():
-    p = argparse.ArgumentParser(description="Scarica candele BTC 5m pubbliche")
+    p = argparse.ArgumentParser(description="Scarica candele BTC pubbliche")
     p.add_argument("--source", choices=["hyperliquid", "binance"], default="hyperliquid")
+    p.add_argument("--interval", choices=list(config.PROFILES), default="5m")
     p.add_argument("--days", type=float, default=None)
     p.add_argument("--out", type=Path, default=None)
     a = p.parse_args()
     if a.source == "hyperliquid":
-        df = fetch_hyperliquid(days=a.days or 18)
-        out = a.out or DATA_DIR / "btc_5m_hyperliquid.csv"
+        df = fetch_hyperliquid(interval=a.interval, days=a.days)
     else:
-        df = fetch_binance(days=a.days or 200)
-        out = a.out or DATA_DIR / "btc_5m_binance.csv"
+        df = fetch_binance(interval=a.interval, days=a.days or 260)
+    out = a.out or DATA_DIR / f"btc_{a.interval}_{a.source}.csv"
     save_csv(df, out)
     print(f"{len(df)} candele salvate in {out}")
     print(f"dal {df.time.iloc[0]} al {df.time.iloc[-1]}")

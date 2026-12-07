@@ -16,20 +16,20 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from hmmlearn.hmm import GaussianHMM
-from scipy.special import logsumexp
 from scipy.stats import multivariate_normal
 
 from . import config
-from .data import load_csv
+from .data import infer_interval, load_csv
 
-FEATURES = ["rendimento_1h", "log_volatilita_1h"]
+FEATURES = ["rendimento", "log_volatilita"]   # sulla finestra FEATURE_WINDOW del timeframe
 
 
-def make_features(df: pd.DataFrame, window: int = config.FEATURE_WINDOW) -> pd.DataFrame:
+def make_features(df: pd.DataFrame, window: int | None = None) -> pd.DataFrame:
+    window = window or config.FEATURE_WINDOW
     r = np.log(df["close"]).diff()
     f = pd.DataFrame(index=df.index)
-    f["rendimento_1h"] = r.rolling(window).sum()
-    f["log_volatilita_1h"] = np.log(r.rolling(window).std() + 1e-12)
+    f["rendimento"] = r.rolling(window).sum()
+    f["log_volatilita"] = np.log(r.rolling(window).std() + 1e-12)
     return f
 
 
@@ -56,20 +56,23 @@ class RegimeModel:
             multivariate_normal(self.hmm.means_[k], self.hmm.covars_[k], allow_singular=True).logpdf(X)
             for k in range(K)
         ])
-        logA = np.log(self.hmm.transmat_ + 1e-300)
-        la = np.empty_like(logB)
-        prev = np.log(self.hmm.startprob_ + 1e-300) + logB[0]
-        la[0] = prev - logsumexp(prev)
+        # filtro in avanti normalizzato a ogni passo (stabile e veloce)
+        B = np.exp(logB - logB.max(axis=1, keepdims=True))
+        A = self.hmm.transmat_
+        P = np.empty_like(B)
+        a = self.hmm.startprob_ * B[0]
+        P[0] = a / a.sum()
         for t in range(1, len(X)):
-            prev = logB[t] + logsumexp(la[t - 1][:, None] + logA, axis=0)
-            la[t] = prev - logsumexp(prev)
-        P = np.exp(la)
+            a = (P[t - 1] @ A) * B[t]
+            s = a.sum()
+            P[t] = a / s if s > 0 else P[t - 1] @ A
         cols = [self.names[k] for k in range(K)]
         out.loc[valid, :] = pd.DataFrame(P, columns=cols)[list(config.REGIMES)].to_numpy()
         return out
 
 
-def fit_model(feats: pd.DataFrame, seeds=config.HMM_SEEDS) -> RegimeModel:
+def fit_model(feats: pd.DataFrame, seeds=None) -> RegimeModel:
+    seeds = seeds or config.HMM_SEEDS
     X = feats.dropna().to_numpy()
     if len(X) < 500:
         raise ValueError(f"Troppi pochi dati per addestrare l'HMM ({len(X)} righe)")
@@ -94,8 +97,8 @@ def fit_model(feats: pd.DataFrame, seeds=config.HMM_SEEDS) -> RegimeModel:
     means = best.means_ * sd + mu                     # torna in unita' originali
     states = best.predict(Z)
     summary = pd.DataFrame({
-        "rendimento_1h_medio_%": means[:, 0] * 100,
-        "volatilita_5m_media_%": np.exp(means[:, 1]) * 100,
+        "rendimento_finestra_medio_%": means[:, 0] * 100,
+        "volatilita_candela_media_%": np.exp(means[:, 1]) * 100,
         "quota_candele_%": np.bincount(states, minlength=config.N_STATES) / len(states) * 100,
     })
     names = label_states(means)
@@ -132,6 +135,7 @@ def main():
     a = p.parse_args()
 
     df = load_csv(a.csv)
+    config.use_interval(infer_interval(df))
     feats = make_features(df)
     model = fit_model(feats)
     probs = add_regime_columns(model.filter_probs(feats))

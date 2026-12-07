@@ -1,14 +1,15 @@
-"""Paper trading ogni 5 minuti su dati pubblici Hyperliquid, con dashboard HTML.
+"""Paper trading su dati pubblici Hyperliquid, con dashboard HTML aggiornata ogni 5 minuti.
 
 NESSUN ordine vero: non ci sono chiavi, non c'e' codice che invia ordini.
-Lo stato (saldo, posizione, registro) e' salvato in output/paper_state.json,
-quindi puoi fermarlo e riavviarlo.
+Lo stato (saldo, posizione, registro) e' salvato in output/paper_<strategia>_<timeframe>.json,
+quindi puoi fermarlo e riavviarlo. Strategie e timeframe diversi possono girare insieme.
 
 Uso:
-  python -m fable.paper              # gira in continuo, aggiorna ogni 5 minuti
-  python -m fable.paper --once       # un solo giro (utile per provarlo)
-  python -m fable.paper --reset      # riparte da zero col capitale iniziale
-Poi apri output/dashboard.html nel browser (si ricarica da sola ogni minuto).
+  python -m fable.paper                                # strategia "regimi" su 5m
+  python -m fable.paper --strategy trend --interval 4h
+  python -m fable.paper --once                         # un solo giro (utile per provarlo)
+  python -m fable.paper --reset                        # riparte da zero col capitale iniziale
+Poi apri output/dashboard_<strategia>_<timeframe>.html nel browser (si ricarica da sola ogni minuto).
 """
 import argparse
 import json
@@ -23,7 +24,7 @@ from . import config
 from .data import fetch_hyperliquid
 from .html_kit import REGIME_COLORS, esc, page, tile
 from .regime import fit_model, make_features
-from .strategy import Engine, add_indicators
+from .strategy import BAR_COLS, Engine, add_indicators, make_strategy
 
 OUT_DIR = Path(__file__).resolve().parent.parent / "output"
 
@@ -33,23 +34,27 @@ def _pct(v) -> str:
 
 
 class PaperTrader:
-    def __init__(self, state_path: Path, html_path: Path, capital: float, reset: bool = False,
-                 fetch=fetch_hyperliquid):
-        self.state_path, self.html_path, self.fetch = state_path, html_path, fetch
+    def __init__(self, out_dir: Path, capital: float, strategy: str = "regimi", interval: str = "5m",
+                 reset: bool = False, fetch=fetch_hyperliquid):
+        config.use_interval(interval)
+        self.strategy_name, self.interval = strategy, interval
+        self.state_path = out_dir / f"paper_{strategy}_{interval}.json"
+        self.html_path = out_dir / f"dashboard_{strategy}_{interval}.html"
+        self.fetch = fetch
         self.model, self.model_time = None, None
-        self.last_df = None
-        if state_path.exists() and not reset:
-            st = json.loads(state_path.read_text())
-            self.engine = Engine.from_dict(st["engine"], log_every_bar=True)
+        strat = make_strategy(strategy)
+        if self.state_path.exists() and not reset:
+            st = json.loads(self.state_path.read_text())
+            self.engine = Engine.from_dict(st["engine"], strategy=strat, log_every_bar=True)
             self.capital = st["capital"]
             self.last_bar = st["last_bar"]
             self.curve = st["curve"]
         else:
-            self.engine = Engine(equity=capital, log_every_bar=True)
+            self.engine = Engine(strategy=strat, equity=capital, log_every_bar=True)
             self.capital, self.last_bar, self.curve = capital, None, []
 
     def step(self):
-        df = add_indicators(self.fetch(days=18))
+        df = add_indicators(self.fetch(interval=self.interval))
         feats = make_features(df)
         now = datetime.now(timezone.utc)
         if self.model is None or (now - self.model_time).total_seconds() > config.PAPER_REFIT_HOURS * 3600:
@@ -64,9 +69,8 @@ class PaperTrader:
             new_idx = [len(df) - 1]           # al primo avvio non si rigioca lo storico
         else:
             new_idx = list(np.where(times > self.last_bar)[0])
-        cols = ["time", "open", "high", "low", "close", "ema_fast", "ema_slow", "atr", "range_high", "range_low"]
         for i in new_idx:
-            bar = df[cols].iloc[i].to_dict()
+            bar = df[BAR_COLS].iloc[i].to_dict()
             self.engine.on_bar(bar, dict(zip(config.REGIMES, probs.iloc[i].to_numpy())))
             self.curve.append([str(bar["time"]), round(self.engine.mark_to_market(bar["close"]), 2)])
         self.curve = self.curve[-3000:]
@@ -93,9 +97,12 @@ class PaperTrader:
         conf = float(cur.max())
         equity = eng.mark_to_market(float(last["close"]))
         pnl_pct = (equity / self.capital - 1) * 100
-        hist = probs.iloc[-config.BARS_PER_DAY:]
+        n_hist = 288   # candele mostrate nel grafico dei regimi
+        span_h = n_hist * config.BAR_MINUTES / 60
+        span = f"ultime {span_h:.0f} ore" if span_h <= 48 else f"ultimi {span_h / 24:.0f} giorni"
+        hist = probs.iloc[-n_hist:]
         data = {
-            "t": df["time"].iloc[-config.BARS_PER_DAY:].dt.strftime("%Y-%m-%dT%H:%M:%SZ").tolist(),
+            "t": df["time"].iloc[-n_hist:].dt.strftime("%Y-%m-%dT%H:%M:%SZ").tolist(),
             "probs": {k: [None if not np.isfinite(v) else round(float(v), 4) for v in hist[k]] for k in config.REGIMES},
             "curve_t": [c[0] for c in self.curve], "curve_v": [c[1] for c in self.curve],
             "names": config.REGIME_LABELS, "threshold": eng.threshold,
@@ -113,9 +120,11 @@ class PaperTrader:
         if p:
             upnl = p["notional"] * p["side"] * (float(last["close"]) / p["entry"] - 1)
             pos_txt = f"{'LONG' if p['side'] > 0 else 'SHORT'} {p['notional']:,.0f} $"
-            pos_note = f"entrata {p['entry']:,.1f} · stop {p['stop']:,.1f} · target {p['target']:,.1f} · {upnl:+,.2f} $"
+            tgt = f"target {p['target']:,.1f}" if p["target"] is not None else "trailing stop"
+            pos_note = f"entrata {p['entry']:,.1f} · stop {p['stop']:,.1f} · {tgt} · {upnl:+,.2f} $"
         elif eng.pending:
-            pos_txt, pos_note = "Ordine in attesa", "entra all'apertura della prossima candela"
+            kind = "ordine limite" if eng.pending["order"] == "limit" else "ordine a mercato"
+            pos_txt, pos_note = "Ordine in attesa", f"{kind}: si esegue sulla prossima candela"
         else:
             pos_txt, pos_note = "Flat", "nessuna posizione"
         real = [t for t in eng.trades if not t["ombra"]]
@@ -137,22 +146,22 @@ class PaperTrader:
         legend = "".join(f"<span><i style='background:{REGIME_COLORS[k]}'></i>{esc(config.REGIME_LABELS[k])}</span>"
                          for k in config.REGIMES) + f"<span><i class='dash'></i>soglia {eng.threshold:.0%}</span>"
         body = f"""
-<h1>FABLE · Paper trading</h1>
-<p class="sub">BTC 5m da Hyperliquid (dati pubblici) · <b>nessun ordine reale</b> · aggiornato {datetime.now(timezone.utc):%d/%m/%Y %H:%M:%S} UTC ·
-la pagina si ricarica ogni minuto, i dati ogni 5.</p>
+<h1>FABLE · Paper trading «{esc(self.strategy_name)}» · {esc(self.interval)}</h1>
+<p class="sub">BTC {esc(self.interval)} da Hyperliquid (dati pubblici) · <b>nessun ordine reale</b> · aggiornato {datetime.now(timezone.utc):%d/%m/%Y %H:%M:%S} UTC ·
+la pagina si ricarica ogni minuto, i dati ogni {config.POLL_MINUTES}.</p>
 <div class="tiles">{tiles}</div>
 <div class="grid2">
  <div class="card"><h2>Probabilità dei 4 regimi, ora</h2>{bars}<p style="margin:12px 0 0">{verdict}</p></div>
  <div class="card"><h2>Saldo nel tempo ($)</h2><div class="chart" id="eq"></div></div>
 </div>
-<div class="card"><h2>Probabilità dei regimi, ultime 24 ore</h2><div class="legend">{legend}</div><div class="chart" id="pr"></div></div>
+<div class="card"><h2>Probabilità dei regimi, {span}</h2><div class="legend">{legend}</div><div class="chart" id="pr"></div></div>
 <div class="card"><h2>Registro delle decisioni</h2><div class="scroll"><table><thead><tr><th>Ora (UTC)</th><th>Tipo</th>
 <th>Regime</th><th class="num">Conf.</th><th>Dettaglio</th></tr></thead><tbody>{log_rows}</tbody></table></div></div>
 <p class="sub">Simulazione con soldi finti. Non è consulenza finanziaria.</p>"""
         script = """
 const pct=v=>Math.round(v*100)+'%';
 lineChart(document.getElementById('pr'),{x:DATA.t,yMin:0,yMax:1,threshold:DATA.threshold,labels:true,fmt:pct,
-  aria:'Probabilità dei regimi nelle ultime 24 ore',
+  aria:'Probabilità dei regimi nel tempo',
   series:[['trend_su','--s1'],['trend_giu','--s2'],['laterale','--s3'],['squeeze','--s4']].map(([k,c])=>({name:DATA.names[k],color:`var(${c})`,y:DATA.probs[k]}))});
 lineChart(document.getElementById('eq'),{x:DATA.curve_t,height:200,series:[{name:'Saldo',color:'var(--s1)',y:DATA.curve_v}],
   fmt:v=>v.toLocaleString('en-US',{maximumFractionDigits:0}),aria:'Saldo nel tempo'});
@@ -161,21 +170,23 @@ lineChart(document.getElementById('eq'),{x:DATA.curve_t,height:200,series:[{name
         self.html_path.write_text(page("FABLE · Paper trading", body, data, script, refresh=60), encoding="utf-8")
 
 
-def sleep_to_next_bar(offset_s: int = 15):
+def sleep_to_next_poll(offset_s: int = 15):
     now = time.time()
-    period = config.BAR_MINUTES * 60
+    period = config.POLL_MINUTES * 60
     time.sleep(period - (now % period) + offset_s)
 
 
 def main():
-    p = argparse.ArgumentParser(description="Paper trading a regimi, senza ordini veri")
+    p = argparse.ArgumentParser(description="Paper trading, senza ordini veri")
+    p.add_argument("--strategy", choices=["regimi", "trend"], default="regimi")
+    p.add_argument("--interval", choices=list(config.PROFILES), default="5m")
     p.add_argument("--once", action="store_true")
     p.add_argument("--reset", action="store_true")
     p.add_argument("--capital", type=float, default=config.START_CAPITAL)
     p.add_argument("--out", type=Path, default=OUT_DIR)
     a = p.parse_args()
 
-    trader = PaperTrader(a.out / "paper_state.json", a.out / "dashboard.html", a.capital, a.reset)
+    trader = PaperTrader(a.out, a.capital, a.strategy, a.interval, a.reset)
     print(f"Dashboard: {trader.html_path}")
     while True:
         try:
@@ -185,7 +196,7 @@ def main():
             print(f"{datetime.now():%H:%M:%S} · errore: {e}")
         if a.once:
             break
-        sleep_to_next_bar()
+        sleep_to_next_poll()
 
 
 if __name__ == "__main__":

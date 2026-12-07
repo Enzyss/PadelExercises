@@ -29,6 +29,7 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--grid);vertical-align:top}
 th{color:var(--text-secondary);font-weight:500;font-size:12px}
 td.num,th.num{text-align:right}
+td:first-child{white-space:nowrap}
 .scroll{max-height:420px;overflow:auto}
 .legend{display:flex;gap:16px;flex-wrap:wrap;color:var(--text-secondary);font-size:12px;margin-bottom:6px}
 .legend i{display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:6px}
